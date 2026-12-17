@@ -110,6 +110,49 @@ def _extract_segments_list(raw_data: Any) -> List[Dict[str, Any]]:
     return [data_dict]
 
 
+def _extract_valid_category_name(cat: Dict[str, Any]) -> str:
+    """
+    Extracts a clean category name from a category dict, returning '' for placeholder values like 'N/A'.
+    """
+    if not cat or not isinstance(cat, dict):
+        return ""
+    raw = str(
+        cat.get("name") or cat.get("category") or cat.get("title") or cat.get("selected_option") or cat.get("category_name") or ""
+    ).strip()
+    return "" if raw.lower() in ("", "n/a", "none") else raw
+
+
+def _is_meaningful_category_dict(cat: Dict[str, Any]) -> bool:
+    """
+    Returns True if a category metrics dict contains non-zero counts, or a real (non-'N/A') name when no count keys exist.
+    """
+    if not cat or not isinstance(cat, dict):
+        return False
+    count_keys = ("mentions", "total_mentions", "count", "positive", "positive_count", "negative", "negative_count")
+    has_count_keys = any(k in cat for k in count_keys)
+    has_counts = any((cat.get(k) or 0) > 0 for k in count_keys)
+    if has_counts:
+        return True
+    if has_count_keys:
+        return False
+    return bool(_extract_valid_category_name(cat))
+
+
+def _has_meaningful_response(resp: Any) -> bool:
+    """
+    Returns True if customer_responses contains usable verbatim text or non-empty category metrics.
+    """
+    if not resp:
+        return False
+    if isinstance(resp, str):
+        return bool(resp.strip())
+    if isinstance(resp, dict):
+        return _is_meaningful_category_dict(resp)
+    if isinstance(resp, list):
+        return any(_has_meaningful_response(item) for item in resp)
+    return False
+
+
 def validate_payload_data(db_type: str, request: Any) -> Tuple[bool, str]:
     """
     Validates if incoming request payload contains sufficient data for AI analysis.
@@ -122,17 +165,19 @@ def validate_payload_data(db_type: str, request: Any) -> Tuple[bool, str]:
         raw_data = getattr(request, "data", None)
         segments = _extract_segments_list(raw_data)
         if not segments:
-            return False, "No survey feedback or issue classification data available for the selected category."
+            return False, "No survey feedback or issue classification data available for the selected date range."
         has_any_content = False
         for seg in segments:
             l1 = _to_dict(seg.get("l1"))
             l2 = _to_dict(seg.get("l2"))
-            resp = seg.get("customer_responses") or []
-            if l1 or l2 or resp:
+            resp = seg.get("customer_responses")
+            l1_valid = bool(l1 and (l1.get("question") or l1.get("selected_option") or (l1.get("count") or 0) > 0))
+            l2_valid = bool(l2 and (l2.get("question") or l2.get("selected_option") or (l2.get("count") or 0) > 0))
+            if l1_valid or l2_valid or _has_meaningful_response(resp):
                 has_any_content = True
                 break
         if not has_any_content:
-            return False, "No survey feedback or issue classification data available for the selected category."
+            return False, "No survey feedback or issue classification data available for the selected date range."
 
     elif db_type == "sentiment_analysis":
         data = _to_dict(getattr(request, "data", None))
@@ -145,27 +190,56 @@ def validate_payload_data(db_type: str, request: Any) -> Tuple[bool, str]:
 
         pos_dict = _to_dict(pos_cat)
         neg_dict = _to_dict(neg_cat)
-        cat_has_data = bool(pos_dict or neg_dict)
+        cat_has_data = _is_meaningful_category_dict(pos_dict) or _is_meaningful_category_dict(neg_dict)
 
         if total_mentions == 0 and pos == 0 and neg == 0 and not cat_has_data and not responses:
-            return False, "No customer feedback or sentiment data available for the selected category."
+            return False, "No customer feedback or sentiment data available for the selected date range."
 
     elif db_type == "trend_analysis":
         m1_data = _to_dict(month_1.get("data"))
         m2_data = _to_dict(month_2.get("data"))
         if not month_1 and not month_2 and not m1_data and not m2_data:
-            return False, "No monthly comparison data available for the selected category."
+            return False, "No monthly comparison data available for the selected months."
+        m1_has = _is_meaningful_category_dict(_to_dict(m1_data.get("positive_category"))) or _is_meaningful_category_dict(_to_dict(m1_data.get("negative_category")))
+        m2_has = _is_meaningful_category_dict(_to_dict(m2_data.get("positive_category"))) or _is_meaningful_category_dict(_to_dict(m2_data.get("negative_category")))
+        # Allow generic month data dicts (e.g. legacy custom keys) if neither positive_category nor negative_category keys exist
+        has_cat_keys = any(k in d for d in (m1_data, m2_data) for k in ("positive_category", "negative_category"))
+        if has_cat_keys and not m1_has and not m2_has:
+            return False, "No monthly comparison data available for the selected months."
 
     return True, ""
 
 
-def get_empty_data_fallback(db_type: str, message: str) -> Dict[str, Any]:
+def _get_trend_month_names(request: Any) -> Tuple[str, str]:
+    """
+    Extracts Month 1 and Month 2 display names from a trend_analysis request.
+    """
+    m1 = _to_dict(getattr(request, "month_1", None))
+    m2 = _to_dict(getattr(request, "month_2", None))
+    m1_name = str(m1.get("month") or "Month 1").strip() or "Month 1"
+    m2_name = str(m2.get("month") or "Month 2").strip() or "Month 2"
+    return m1_name, m2_name
+
+
+def get_empty_data_fallback(
+    db_type: str,
+    message: str,
+    month_1_name: str = "Month 1",
+    month_2_name: str = "Month 2",
+) -> Dict[str, Any]:
     """
     Returns user-friendly response structure when no data is found.
     """
     if db_type == "snapshot":
         return {
             "drivers": []
+        }
+    if db_type == "trend_analysis":
+        return {
+            "months": {
+                month_1_name: [],
+                month_2_name: [],
+            }
         }
     return {
         "key_insights": [
@@ -178,7 +252,11 @@ def get_empty_data_fallback(db_type: str, message: str) -> Dict[str, Any]:
     }
 
 
-def get_service_unavailable_fallback(db_type: str) -> Dict[str, Any]:
+def get_service_unavailable_fallback(
+    db_type: str,
+    month_1_name: str = "Month 1",
+    month_2_name: str = "Month 2",
+) -> Dict[str, Any]:
     """
     Returns user-friendly response structure when AI service is unavailable.
     """
@@ -193,11 +271,29 @@ def get_service_unavailable_fallback(db_type: str) -> Dict[str, Any]:
                 }
             ]
         }
+    if db_type == "trend_analysis":
+        return {
+            "months": {
+                month_1_name: [],
+                month_2_name: [
+                    {
+                        "segment": "key_insight",
+                        "title": "AI Service Temporarily Unavailable",
+                        "description": "AI analysis service is temporarily offline or unreachable.",
+                    },
+                    {
+                        "segment": "key_alert",
+                        "title": "Automated Alert Service Unreachable",
+                        "description": "Unable to generate automated alerts at this time. Please try again later.",
+                    },
+                ],
+            }
+        }
     return {
         "key_insights": [
             {
                 "title": "AI Service Temporarily Unavailable",
-                "description": "AI analysis service is temporarily offline or unreachable. Core metrics remain active."
+                "description": "AI analysis service is temporarily offline or unreachable."
             }
         ],
         "key_alerts": [
@@ -243,6 +339,92 @@ def _normalize_insight_alert_items(items: Any, default_title_prefix: str, defaul
     return normalized
 
 
+def _has_structured_zero_counts(db_type: str, request: Any) -> bool:
+    """
+    Returns True when a Snapshot or Trend Analysis payload contains structured segments/months
+    but all relevant counts (mentions, positive, negative, l1/l2 count) are 0 (i.e., no actual data).
+    """
+    if db_type == "snapshot":
+        segments = _extract_segments_list(getattr(request, "data", None))
+        if not segments:
+            return False
+        saw_structured_item = False
+        for seg in segments:
+            l1 = _to_dict(seg.get("l1"))
+            l2 = _to_dict(seg.get("l2"))
+            resp = seg.get("customer_responses")
+            if l1 or l2 or resp is not None:
+                saw_structured_item = True
+            if (l1.get("count") or 0) > 0 or (l2.get("count") or 0) > 0:
+                return False
+            if (l1 and (l1.get("question") or l1.get("selected_option")) and "count" not in l1) or (
+                l2 and (l2.get("question") or l2.get("selected_option")) and "count" not in l2
+            ):
+                return False
+            if _has_meaningful_response(resp):
+                return False
+        return saw_structured_item
+
+    if db_type == "trend_analysis":
+        m1_data = _to_dict(_to_dict(getattr(request, "month_1", None)).get("data"))
+        m2_data = _to_dict(_to_dict(getattr(request, "month_2", None)).get("data"))
+        has_cat_keys = any(k in d for d in (m1_data, m2_data) for k in ("positive_category", "negative_category"))
+        if not has_cat_keys:
+            return False
+        m1_has = _is_meaningful_category_dict(_to_dict(m1_data.get("positive_category"))) or _is_meaningful_category_dict(_to_dict(m1_data.get("negative_category")))
+        m2_has = _is_meaningful_category_dict(_to_dict(m2_data.get("positive_category"))) or _is_meaningful_category_dict(_to_dict(m2_data.get("negative_category")))
+        return not m1_has and not m2_has
+
+    return False
+
+
+def _derive_snapshot_category(category: str, segments: List[Dict[str, Any]]) -> str:
+    if category and category not in ("Generic", "Service"):
+        return category
+    for seg in segments:
+        l1 = _to_dict(seg.get("l1"))
+        l2 = _to_dict(seg.get("l2"))
+        l1_opt = l1.get("selected_option") or l1.get("question")
+        l2_opt = l2.get("selected_option") or l2.get("question")
+        if l1_opt and l2_opt:
+            return f"{l1_opt} & {l2_opt}"
+        if l1_opt:
+            return l1_opt
+    return "Overall Experience"
+
+
+def _derive_trend_category(category: str, m1_data: Dict[str, Any], m2_data: Dict[str, Any]) -> str:
+    if category and category not in ("Generic", "Service"):
+        return category
+    m1_sub = _to_dict(m1_data.get("data"))
+    m2_sub = _to_dict(m2_data.get("data"))
+    pos1 = _to_dict(m1_sub.get("positive_category"))
+    neg1 = _to_dict(m1_sub.get("negative_category"))
+    pos2 = _to_dict(m2_sub.get("positive_category"))
+    neg2 = _to_dict(m2_sub.get("negative_category"))
+
+    p_names = []
+    for cat_d in (pos1, pos2):
+        cand = _extract_valid_category_name(cat_d)
+        if cand and cand not in p_names:
+            p_names.append(cand)
+    n_names = []
+    for cat_d in (neg1, neg2):
+        cand = _extract_valid_category_name(cat_d)
+        if cand and cand not in n_names:
+            n_names.append(cand)
+
+    p_name = " / ".join(p_names)
+    n_name = " / ".join(n_names)
+    if p_name and n_name:
+        return f"{p_name} & {n_name}"
+    if p_name:
+        return p_name
+    if n_name:
+        return n_name
+    return "2-Month Trend Comparison"
+
+
 def analyze_dashboard(request: Any) -> Dict[str, Any]:
     """
     Orchestrates Single Category Dashboard AI analysis across snapshot, sentiment_analysis, and trend_analysis.
@@ -268,6 +450,30 @@ def analyze_dashboard(request: Any) -> Dict[str, Any]:
             "processing_time_ms": round(elapsed * 1000, 2)
         }
 
+    m1_name, m2_name = _get_trend_month_names(request) if db_type == "trend_analysis" else ("Month 1", "Month 2")
+
+    # 1b. Return empty array cleanly with status="ok" when Snapshot/Trend payload has all zero counts
+    if _has_structured_zero_counts(db_type, request):
+        elapsed = time.time() - start_time
+        if db_type == "snapshot":
+            segments = _extract_segments_list(getattr(request, "data", None))
+            category = _derive_snapshot_category(category, segments)
+            empty_analysis = {"drivers": []}
+        else:
+            m1_data = _to_dict(getattr(request, "month_1", None))
+            m2_data = _to_dict(getattr(request, "month_2", None))
+            category = _derive_trend_category(category, m1_data, m2_data)
+            empty_analysis = {"months": {m1_name: [], m2_name: []}}
+        logger.info(f"[DASHBOARD AI ZERO DATA] Returning empty array for Type='{db_type}', Category='{category}'")
+        return {
+            "status": "ok",
+            "message": "Analysis generated successfully.",
+            "dashboard_type": db_type,
+            "category": category,
+            "analysis": empty_analysis,
+            "processing_time_ms": round(elapsed * 1000, 2)
+        }
+
     # 2. Check for Missing Data / Empty Payload
     has_data, no_data_msg = validate_payload_data(db_type, request)
     if not has_data:
@@ -278,7 +484,7 @@ def analyze_dashboard(request: Any) -> Dict[str, Any]:
             "message": no_data_msg,
             "dashboard_type": db_type,
             "category": category,
-            "analysis": get_empty_data_fallback(db_type, no_data_msg),
+            "analysis": get_empty_data_fallback(db_type, no_data_msg, m1_name, m2_name),
             "processing_time_ms": round(elapsed * 1000, 2)
         }
 
@@ -287,21 +493,7 @@ def analyze_dashboard(request: Any) -> Dict[str, Any]:
         if db_type == "snapshot":
             raw_data = getattr(request, "data", None)
             segments = _extract_segments_list(raw_data)
-
-            if not category or category in ("Generic", "Service"):
-                for seg in segments:
-                    l1 = _to_dict(seg.get("l1"))
-                    l2 = _to_dict(seg.get("l2"))
-                    l1_opt = l1.get("selected_option") or l1.get("question")
-                    l2_opt = l2.get("selected_option") or l2.get("question")
-                    if l1_opt and l2_opt:
-                        category = f"{l1_opt} & {l2_opt}"
-                        break
-                    elif l1_opt:
-                        category = l1_opt
-                        break
-                if not category or category in ("Generic", "Service"):
-                    category = "Overall Experience"
+            category = _derive_snapshot_category(category, segments)
 
             prompt = build_snapshot_prompt(
                 category=category,
@@ -324,11 +516,13 @@ def analyze_dashboard(request: Any) -> Dict[str, Any]:
             pos_dict = _to_dict(pos_cat_raw)
             neg_dict = _to_dict(neg_cat_raw)
 
+            p_name = _extract_valid_category_name(pos_dict)
+            n_name = _extract_valid_category_name(neg_dict)
+            same_category = bool(p_name and n_name and p_name.lower() == n_name.lower())
+
             # Auto-derive category name if missing, Generic, or Service
             if not category or category in ("Generic", "Service"):
-                p_name = pos_dict.get("name") or pos_dict.get("category") or ""
-                n_name = neg_dict.get("name") or neg_dict.get("category") or ""
-                if p_name and n_name:
+                if p_name and n_name and not same_category:
                     category = f"{p_name} & {n_name}"
                 elif p_name:
                     category = p_name
@@ -338,19 +532,22 @@ def analyze_dashboard(request: Any) -> Dict[str, Any]:
                     category = "Overall Sentiment"
 
             # Auto-derive total mentions, positive count, and negative count if missing from root data
+            p_m = pos_dict.get("mentions") if pos_dict.get("mentions") is not None else ((pos_dict.get("positive") or 0) + (pos_dict.get("negative") or 0))
+            n_m = neg_dict.get("mentions") if neg_dict.get("mentions") is not None else ((neg_dict.get("positive") or 0) + (neg_dict.get("negative") or 0))
+
+            has_root_totals = data.get("total_mentions") is not None
+
             total_mentions = data.get("total_mentions")
             if total_mentions is None:
-                p_m = pos_dict.get("mentions") if pos_dict.get("mentions") is not None else ((pos_dict.get("positive") or 0) + (pos_dict.get("negative") or 0))
-                n_m = neg_dict.get("mentions") if neg_dict.get("mentions") is not None else ((neg_dict.get("positive") or 0) + (neg_dict.get("negative") or 0))
-                total_mentions = (p_m or 0) + (n_m or 0)
+                total_mentions = (p_m or 0) if same_category else ((p_m or 0) + (n_m or 0))
 
             pos_count = data.get("positive")
             if pos_count is None:
-                pos_count = (pos_dict.get("positive") or 0) + (neg_dict.get("positive") or 0)
+                pos_count = (pos_dict.get("positive") or 0) if same_category else ((pos_dict.get("positive") or 0) + (neg_dict.get("positive") or 0))
 
             neg_count = data.get("negative")
             if neg_count is None:
-                neg_count = (pos_dict.get("negative") or 0) + (neg_dict.get("negative") or 0)
+                neg_count = (pos_dict.get("negative") or 0) if same_category else ((pos_dict.get("negative") or 0) + (neg_dict.get("negative") or 0))
 
             prompt = build_sentiment_analysis_prompt(
                 category=category,
@@ -360,30 +557,13 @@ def analyze_dashboard(request: Any) -> Dict[str, Any]:
                 positive_count=pos_count,
                 negative_count=neg_count,
                 highest_positive_category=_format_category_info(pos_cat_raw),
-                highest_negative_category=_format_category_info(neg_cat_raw)
+                highest_negative_category=_format_category_info(neg_cat_raw),
+                is_top_categories_only=not has_root_totals
             )
         elif db_type == "trend_analysis":
             m1_data = _to_dict(getattr(request, "month_1", None))
             m2_data = _to_dict(getattr(request, "month_2", None))
-
-            if not category or category in ("Generic", "Service"):
-                m1_sub = _to_dict(m1_data.get("data"))
-                m2_sub = _to_dict(m2_data.get("data"))
-                pos1 = _to_dict(m1_sub.get("positive_category"))
-                neg1 = _to_dict(m1_sub.get("negative_category"))
-                pos2 = _to_dict(m2_sub.get("positive_category"))
-                neg2 = _to_dict(m2_sub.get("negative_category"))
-
-                p_name = pos1.get("name") or pos2.get("name") or ""
-                n_name = neg1.get("name") or neg2.get("name") or ""
-                if p_name and n_name:
-                    category = f"{p_name} & {n_name}"
-                elif p_name:
-                    category = p_name
-                elif n_name:
-                    category = n_name
-                else:
-                    category = "2-Month Trend Comparison"
+            category = _derive_trend_category(category, m1_data, m2_data)
 
             prompt = build_trend_analysis_prompt(
                 category=category,
@@ -400,7 +580,7 @@ def analyze_dashboard(request: Any) -> Dict[str, Any]:
             "message": "Unable to process dashboard payload. Please ensure input format is valid.",
             "dashboard_type": db_type,
             "category": category,
-            "analysis": get_service_unavailable_fallback(db_type),
+            "analysis": get_service_unavailable_fallback(db_type, m1_name, m2_name),
             "processing_time_ms": round(elapsed * 1000, 2)
         }
 
@@ -421,7 +601,7 @@ def analyze_dashboard(request: Any) -> Dict[str, Any]:
             "message": "AI Analysis Service is temporarily unreachable. Please try again later.",
             "dashboard_type": db_type,
             "category": category,
-            "analysis": get_service_unavailable_fallback(db_type),
+            "analysis": get_service_unavailable_fallback(db_type, m1_name, m2_name),
             "processing_time_ms": round(elapsed * 1000, 2)
         }
 
@@ -527,6 +707,18 @@ def analyze_dashboard(request: Any) -> Dict[str, Any]:
                     m1_name: m1_items,
                     m2_name: m2_items
                 }
+
+            # Ensure any individual month with all-zero category counts returns an empty list
+            m1_sub = _to_dict(m1_dict.get("data"))
+            m2_sub = _to_dict(m2_dict.get("data"))
+            if any(k in m1_sub for k in ("positive_category", "negative_category")):
+                m1_has = _is_meaningful_category_dict(_to_dict(m1_sub.get("positive_category"))) or _is_meaningful_category_dict(_to_dict(m1_sub.get("negative_category")))
+                if not m1_has:
+                    ai_result["months"][m1_name] = []
+            if any(k in m2_sub for k in ("positive_category", "negative_category")):
+                m2_has = _is_meaningful_category_dict(_to_dict(m2_sub.get("positive_category"))) or _is_meaningful_category_dict(_to_dict(m2_sub.get("negative_category")))
+                if not m2_has:
+                    ai_result["months"][m2_name] = []
 
             ai_result.pop("key_insights", None)
             ai_result.pop("key_alerts", None)

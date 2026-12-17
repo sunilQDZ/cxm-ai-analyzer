@@ -45,6 +45,16 @@ def build_snapshot_prompt(
 
     # Mode 2: Customer Response Category Analysis
     if not has_l1_l2 and cat_items:
+        # Filter out zero-count / placeholder "N/A" items when at least one non-zero category exists
+        real_cat_items = [
+            item for item in cat_items
+            if (item.get("mentions") or 0) > 0
+            or (item.get("positive") or 0) > 0
+            or (item.get("negative") or 0) > 0
+        ]
+        if real_cat_items:
+            cat_items = real_cat_items
+
         cat_blocks = []
         for idx, item in enumerate(cat_items, 1):
             cat_name = item.get("category") or item.get("name") or f"Category {idx}"

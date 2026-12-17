@@ -274,3 +274,62 @@ def test_generate_insight_null_and_numeric_edge_cases():
     assert res2["id"] == "c-999"
     assert "category" in res2
 
+
+def test_trend_prompt_preserves_different_month_categories():
+    from prompts.trend_analysis import build_trend_analysis_prompt
+    prompt = build_trend_analysis_prompt(
+        category="Pricing & Delivery / Support",
+        month_1_data={
+            "month": "November",
+            "data": {
+                "positive_category": {"name": "Pricing", "mentions": 18, "positive": 14, "negative": 2},
+                "negative_category": {"name": "Delivery", "mentions": 10, "positive": 1, "negative": 8},
+            },
+        },
+        month_2_data={
+            "month": "December",
+            "data": {
+                "positive_category": {"name": "Pricing", "mentions": 25, "positive": 20, "negative": 2},
+                "negative_category": {"name": "Support", "mentions": 15, "positive": 1, "negative": 11},
+            },
+        },
+    )
+    assert 'November ("Delivery"): 8 negative mentions' in prompt
+    assert 'December ("Support"): 11 negative mentions' in prompt
+    assert 'November: "Delivery" vs December: "Support"' in prompt
+
+
+def test_snapshot_case_b_na_zero_counts_validation_and_filtering():
+    from prompts.snapshot import build_snapshot_prompt
+    req_na_only = SnapshotAnalyzeRequest(
+        dashboard_type="snapshot",
+        data=[
+            {"segment": "promoter", "l1": None, "l2": None, "customer_responses": {"name": "N/A", "mentions": 0, "positive": 0, "negative": 0}},
+            {"segment": "detractor", "l1": None, "l2": None, "customer_responses": {"name": "N/A", "mentions": 0, "positive": 0, "negative": 0}},
+        ],
+    )
+    is_valid, _ = validate_payload_data("snapshot", req_na_only)
+    assert is_valid is False
+
+    prompt = build_snapshot_prompt(
+        category="Overall Experience",
+        start_date="2026-12-01",
+        end_date="2026-12-31",
+        segments=[
+            {"segment": "promoter", "l1": None, "l2": None, "customer_responses": {"name": "Pricing", "mentions": 25, "positive": 20, "negative": 2}},
+            {"segment": "detractor", "l1": None, "l2": None, "customer_responses": {"name": "N/A", "mentions": 0, "positive": 0, "negative": 0}},
+        ],
+    )
+    assert '"Pricing"' in prompt
+    assert '"N/A"' not in prompt
+
+    from services.dashboard_analysis import _has_structured_zero_counts
+    req_real_zero = SnapshotAnalyzeRequest(
+        dashboard_type="snapshot",
+        data=[
+            {"segment": "promoter", "l1": None, "l2": None, "customer_responses": {"name": "Pricing", "mentions": 0, "positive": 0, "negative": 0}},
+            {"segment": "detractor", "l1": None, "l2": None, "customer_responses": {"name": "Support", "mentions": 0, "positive": 0, "negative": 0}},
+        ],
+    )
+    assert _has_structured_zero_counts("snapshot", req_real_zero) is True
+

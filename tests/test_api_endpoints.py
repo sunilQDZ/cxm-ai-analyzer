@@ -641,6 +641,141 @@ def test_dashboard_snapshot_mode_2_customer_response_category(mock_ai):
     assert drivers[1]["sentiment_type"] == "negative"
 
 
+@patch("services.dashboard_analysis.call_ai_completion")
+def test_dashboard_laravel_aligned_payloads(mock_ai):
+    # 1. Snapshot Case B with "name" field + all 0 counts returns status="ok" and drivers=[] without calling AI
+    na_payload = {
+        "survey_id": 38,
+        "client_id": 19,
+        "dashboard_type": "snapshot",
+        "start_date": "2026-12-01",
+        "end_date": "2026-12-31",
+        "data": [
+            {"segment": "promoter", "l1": None, "l2": None, "customer_responses": {"name": "N/A", "mentions": 0, "positive": 0, "negative": 0}},
+            {"segment": "detractor", "l1": None, "l2": None, "customer_responses": {"name": "N/A", "mentions": 0, "positive": 0, "negative": 0}},
+        ],
+    }
+    na_res = client.post("/api/dashboard/snapshot", json=na_payload, headers=VALID_HEADERS)
+    assert na_res.status_code == 200
+    na_json = na_res.json()
+    assert na_json["status"] == "ok"
+    assert na_json["message"] == "Analysis generated successfully."
+    assert na_json["category"] == "Overall Experience"
+    assert na_json["analysis"] == {"drivers": []}
+    mock_ai.assert_not_called()
+
+    # 2. Trend Analysis with different negative categories in month_1 vs month_2
+    mock_ai.return_value = (
+        {
+            "key_insights": [
+                {"month": "November", "title": "Pricing Baseline", "description": "14 positive mentions."},
+                {"month": "December", "title": "Pricing Growth", "description": "20 positive mentions."},
+            ],
+            "key_alerts": [
+                {"month": "November", "title": "Delivery Friction", "description": "8 negative mentions in Delivery."},
+                {"month": "December", "title": "Support Friction", "description": "11 negative mentions in Support."},
+            ],
+        },
+        "openai",
+    )
+    trend_payload = {
+        "survey_id": 12,
+        "client_id": 5,
+        "dashboard_type": "trend_analysis",
+        "month_1": {
+            "month": "November",
+            "data": {
+                "positive_category": {"name": "Pricing", "mentions": 18, "positive": 14, "negative": 2},
+                "negative_category": {"name": "Delivery", "mentions": 10, "positive": 1, "negative": 8},
+            },
+        },
+        "month_2": {
+            "month": "December",
+            "data": {
+                "positive_category": {"name": "Pricing", "mentions": 25, "positive": 20, "negative": 2},
+                "negative_category": {"name": "Support", "mentions": 15, "positive": 1, "negative": 11},
+            },
+        },
+    }
+    trend_res = client.post("/api/dashboard/trend-analysis", json=trend_payload, headers=VALID_HEADERS)
+    assert trend_res.status_code == 200
+    trend_data = trend_res.json()
+    assert trend_data["status"] == "ok"
+    assert trend_data["category"] == "Pricing & Delivery / Support"
+    assert len(trend_data["analysis"]["months"]["November"]) == 2
+    assert len(trend_data["analysis"]["months"]["December"]) == 2
+    called_prompt = mock_ai.call_args[0][0]
+    assert 'November ("Delivery")' in called_prompt
+    assert 'December ("Support")' in called_prompt
+
+    # 3. Sentiment Analysis when positive_category and negative_category are the same fallback category
+    mock_ai.return_value = (
+        {
+            "key_insights": [{"title": "Pricing Strengths", "description": "20 positive mentions."}],
+            "key_alerts": [{"title": "Pricing Friction", "description": "2 negative mentions."}],
+        },
+        "openai",
+    )
+    same_cat_payload = {
+        "survey_id": 12,
+        "client_id": 5,
+        "dashboard_type": "sentiment_analysis",
+        "start_date": "2026-12-01",
+        "end_date": "2026-12-31",
+        "data": {
+            "positive_category": {"name": "Pricing", "mentions": 25, "positive": 20, "negative": 2},
+            "negative_category": {"name": "Pricing", "mentions": 25, "positive": 20, "negative": 2},
+        },
+    }
+    sent_res = client.post("/api/dashboard/sentiment-analysis", json=same_cat_payload, headers=VALID_HEADERS)
+    assert sent_res.status_code == 200
+    sent_data = sent_res.json()
+    assert sent_data["category"] == "Pricing"
+    sent_prompt = mock_ai.call_args[0][0]
+    assert "Combined Mentions (Provided Categories): 25" in sent_prompt
+    assert "Combined Positive Mentions (Provided Categories): 20 (80.0%)" in sent_prompt
+    assert "Combined Negative Mentions (Provided Categories): 2 (8.0%)" in sent_prompt
+
+    # 4. Trend Analysis all-zero counts return status="ok" with empty month arrays without calling AI
+    mock_ai.reset_mock()
+    trend_empty_payload = {
+        "survey_id": 38,
+        "client_id": 19,
+        "dashboard_type": "trend_analysis",
+        "month_1": {
+            "month": "October 2024",
+            "data": {
+                "positive_category": {"name": "N/A", "mentions": 0, "positive": 0, "negative": 0},
+                "negative_category": {"name": "N/A", "mentions": 0, "positive": 0, "negative": 0},
+            },
+        },
+        "month_2": {
+            "month": "November 2024",
+            "data": {
+                "positive_category": {"name": "N/A", "mentions": 0, "positive": 0, "negative": 0},
+                "negative_category": {"name": "N/A", "mentions": 0, "positive": 0, "negative": 0},
+            },
+        },
+    }
+    trend_empty_res = client.post("/api/dashboard/trend-analysis", json=trend_empty_payload, headers=VALID_HEADERS)
+    assert trend_empty_res.status_code == 200
+    trend_empty_json = trend_empty_res.json()
+    assert trend_empty_json["status"] == "ok"
+    assert trend_empty_json["message"] == "Analysis generated successfully."
+    assert trend_empty_json["analysis"] == {"months": {"October 2024": [], "November 2024": []}}
+    mock_ai.assert_not_called()
+
+    mock_ai.return_value = (None, "unavailable")
+    trend_unavail_res = client.post("/api/dashboard/trend-analysis", json=trend_payload, headers=VALID_HEADERS)
+    assert trend_unavail_res.status_code == 200
+    trend_unavail_json = trend_unavail_res.json()
+    assert trend_unavail_json["status"] == "service_unavailable"
+    assert "months" in trend_unavail_json["analysis"]
+    assert len(trend_unavail_json["analysis"]["months"]["December"]) == 2
+    assert trend_unavail_json["analysis"]["months"]["December"][0]["segment"] == "key_insight"
+    assert trend_unavail_json["analysis"]["months"]["December"][1]["segment"] == "key_alert"
+
+
 
 
 

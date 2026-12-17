@@ -71,45 +71,39 @@ class SnapshotAnalyzeRequest(BaseModel):
     model_config = {
         "json_schema_extra": {
             "example": {
-                "survey_id": 69,
-                "client_id": 1,
+                "survey_id": 12,
+                "client_id": 5,
                 "dashboard_type": "snapshot",
-                "start_date": "2026-09-01",
-                "end_date": "2026-09-18",
+                "start_date": "2026-12-01",
+                "end_date": "2026-12-31",
                 "data": [
                     {
                         "segment": "promoter",
                         "l1": {
-                            "question": "What did you like most?",
-                            "selected_option": "Quick Service",
-                            "count": 245
+                            "question": "How likely are you to recommend us?",
+                            "selected_option": "Promoter(9-10)",
+                            "count": 40
                         },
                         "l2": {
-                            "question": "What did you like about Quick Service?",
-                            "selected_option": "Fast Processing",
-                            "count": 190
+                            "question": "What did you like most?",
+                            "selected_option": "Opt1, Opt2",
+                            "count": 32
                         },
-                        "customer_responses": [
-                            "Application was processed very quickly",
-                            "Approval was received within minutes"
-                        ]
+                        "customer_responses": None
                     },
                     {
                         "segment": "detractor",
                         "l1": {
-                            "question": "What needs improvement?",
-                            "selected_option": "Customer Support",
-                            "count": 120
+                            "question": "How likely are you to recommend us?",
+                            "selected_option": "Detractor(0-6)",
+                            "count": 12
                         },
                         "l2": {
-                            "question": "What went wrong with Support?",
-                            "selected_option": "Slow Response",
-                            "count": 85
+                            "question": "What needs improvement?",
+                            "selected_option": "Opt1, Opt2",
+                            "count": 10
                         },
-                        "customer_responses": [
-                            "No response for 3 days after raising ticket",
-                            "Call representative was impolite"
-                        ]
+                        "customer_responses": None
                     }
                 ]
             }
@@ -129,23 +123,23 @@ class SentimentAnalyzeRequest(BaseModel):
     model_config = {
         "json_schema_extra": {
             "example": {
-                "survey_id": 69,
-                "client_id": 1,
+                "survey_id": 12,
+                "client_id": 5,
                 "dashboard_type": "sentiment_analysis",
-                "start_date": "2026-09-01",
-                "end_date": "2026-09-18",
+                "start_date": "2026-12-01",
+                "end_date": "2026-12-31",
                 "data": {
                     "positive_category": {
-                        "name": "Fast Processing",
-                        "mentions": 300,
-                        "positive": 250,
-                        "negative": 50
+                        "name": "Pricing",
+                        "mentions": 25,
+                        "positive": 20,
+                        "negative": 2
                     },
                     "negative_category": {
-                        "name": "Waiting Time",
-                        "mentions": 150,
-                        "positive": 20,
-                        "negative": 130
+                        "name": "Support",
+                        "mentions": 15,
+                        "positive": 1,
+                        "negative": 11
                     }
                 }
             }
@@ -166,40 +160,40 @@ class TrendAnalyzeRequest(BaseModel):
     model_config = {
         "json_schema_extra": {
             "example": {
-                "survey_id": 69,
-                "client_id": 1,
+                "survey_id": 12,
+                "client_id": 5,
                 "dashboard_type": "trend_analysis",
                 "month_1": {
-                    "month": "August",
+                    "month": "November",
                     "data": {
                         "positive_category": {
-                            "name": "Fast Processing",
-                            "mentions": 250,
-                            "positive": 200,
-                            "negative": 50
+                            "name": "Pricing",
+                            "mentions": 18,
+                            "positive": 14,
+                            "negative": 2
                         },
                         "negative_category": {
-                            "name": "Waiting Time",
-                            "mentions": 180,
-                            "positive": 30,
-                            "negative": 150
+                            "name": "Delivery",
+                            "mentions": 10,
+                            "positive": 1,
+                            "negative": 8
                         }
                     }
                 },
                 "month_2": {
-                    "month": "September",
+                    "month": "December",
                     "data": {
                         "positive_category": {
-                            "name": "Fast Processing",
-                            "mentions": 300,
-                            "positive": 250,
-                            "negative": 50
+                            "name": "Pricing",
+                            "mentions": 25,
+                            "positive": 20,
+                            "negative": 2
                         },
                         "negative_category": {
-                            "name": "Waiting Time",
-                            "mentions": 150,
-                            "positive": 20,
-                            "negative": 130
+                            "name": "Support",
+                            "mentions": 15,
+                            "positive": 1,
+                            "negative": 11
                         }
                     }
                 }

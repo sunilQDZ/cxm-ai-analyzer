@@ -118,18 +118,24 @@ Return ONLY valid JSON. NO EXTRA TEXT."""
         seg_name = (seg.get("segment") or "promoter").strip().upper()
         l1_data = seg.get("l1") or {}
         l2_data = seg.get("l2") or {}
-        
-        l1_text = f"Question: '{l1_data.get('question', 'N/A')}', Selected Option: '{l1_data.get('selected_option', 'N/A')}', Count: {l1_data.get('count', 0)}" if l1_data else "N/A"
-        l2_text = f"Question: '{l2_data.get('question', 'N/A')}', Selected Option: '{l2_data.get('selected_option', 'N/A')}', Count: {l2_data.get('count', 0)}" if l2_data else "N/A"
 
         resp = seg.get("customer_responses")
         resp_text = ""
         if isinstance(resp, list):
-            str_resps = [str(r) for r in resp if isinstance(r, str)]
+            str_resps = [str(r) for r in resp if isinstance(r, str) and r.strip()]
             if str_resps:
                 resp_text = "\n- Verbatim Feedback: " + "; ".join(str_resps)
-        elif isinstance(resp, str):
+        elif isinstance(resp, str) and resp.strip():
             resp_text = f"\n- Verbatim Feedback: {resp}"
+
+        l1_has = bool(l1_data and (("count" in l1_data and (l1_data.get("count") or 0) > 0) or ("count" not in l1_data and (l1_data.get("question") or l1_data.get("selected_option")))))
+        l2_has = bool(l2_data and (("count" in l2_data and (l2_data.get("count") or 0) > 0) or ("count" not in l2_data and (l2_data.get("question") or l2_data.get("selected_option")))))
+
+        if not l1_has and not l2_has and not resp_text:
+            continue
+
+        l1_text = f"Question: '{l1_data.get('question', 'N/A')}', Selected Option: '{l1_data.get('selected_option', 'N/A')}', Count: {l1_data.get('count', 0)}" if l1_has else "N/A"
+        l2_text = f"Question: '{l2_data.get('question', 'N/A')}', Selected Option: '{l2_data.get('selected_option', 'N/A')}', Count: {l2_data.get('count', 0)}" if l2_has else "N/A"
 
         block = f"""--- CUSTOMER SEGMENT: {seg_name} ---
 - L1 Question Level: {l1_text}

@@ -643,7 +643,7 @@ def test_dashboard_snapshot_mode_2_customer_response_category(mock_ai):
 
 @patch("services.dashboard_analysis.call_ai_completion")
 def test_dashboard_laravel_aligned_payloads(mock_ai):
-    # 1. Snapshot Case B with "name" field + all 0 counts returns status="ok" and drivers=[] without calling AI
+    # 1. Snapshot Case B with "name" field + all 0 counts returns status="no_data" and drivers=[] without calling AI
     na_payload = {
         "survey_id": 38,
         "client_id": 19,
@@ -658,9 +658,8 @@ def test_dashboard_laravel_aligned_payloads(mock_ai):
     na_res = client.post("/api/dashboard/snapshot", json=na_payload, headers=VALID_HEADERS)
     assert na_res.status_code == 200
     na_json = na_res.json()
-    assert na_json["status"] == "ok"
-    assert na_json["message"] == "Analysis generated successfully."
-    assert na_json["category"] == "Overall Experience"
+    assert na_json["status"] == "no_data"
+    assert na_json["message"] == "No survey feedback or issue classification data available for the selected date range."
     assert na_json["analysis"] == {"drivers": []}
     mock_ai.assert_not_called()
 
@@ -736,7 +735,7 @@ def test_dashboard_laravel_aligned_payloads(mock_ai):
     assert "Combined Positive Mentions (Provided Categories): 20 (80.0%)" in sent_prompt
     assert "Combined Negative Mentions (Provided Categories): 2 (8.0%)" in sent_prompt
 
-    # 4. Trend Analysis all-zero counts return status="ok" with empty month arrays without calling AI
+    # 4. Trend Analysis all-zero counts return status="no_data" with empty month arrays without calling AI
     mock_ai.reset_mock()
     trend_empty_payload = {
         "survey_id": 38,
@@ -760,8 +759,8 @@ def test_dashboard_laravel_aligned_payloads(mock_ai):
     trend_empty_res = client.post("/api/dashboard/trend-analysis", json=trend_empty_payload, headers=VALID_HEADERS)
     assert trend_empty_res.status_code == 200
     trend_empty_json = trend_empty_res.json()
-    assert trend_empty_json["status"] == "ok"
-    assert trend_empty_json["message"] == "Analysis generated successfully."
+    assert trend_empty_json["status"] == "no_data"
+    assert trend_empty_json["message"] == "No monthly comparison data available for the selected months."
     assert trend_empty_json["analysis"] == {"months": {"October 2024": [], "November 2024": []}}
     mock_ai.assert_not_called()
 
@@ -774,6 +773,94 @@ def test_dashboard_laravel_aligned_payloads(mock_ai):
     assert len(trend_unavail_json["analysis"]["months"]["December"]) == 2
     assert trend_unavail_json["analysis"]["months"]["December"][0]["segment"] == "key_insight"
     assert trend_unavail_json["analysis"]["months"]["December"][1]["segment"] == "key_alert"
+
+    # 5. Sentiment Analysis all-zero counts return status="no_data" with empty key_insights=[] and key_alerts=[]
+    mock_ai.reset_mock()
+    sent_zero_payload = {
+        "survey_id": 179,
+        "client_id": 18,
+        "dashboard_type": "sentiment_analysis",
+        "start_date": "2026-12-01",
+        "end_date": "2026-12-31",
+        "data": {
+            "negative_category": {"name": "N/A", "mentions": 0, "negative": 0, "positive": 0},
+            "positive_category": {"name": "N/A", "mentions": 0, "negative": 0, "positive": 0},
+        },
+    }
+    sent_zero_res = client.post("/api/dashboard/sentiment-analysis", json=sent_zero_payload, headers=VALID_HEADERS)
+    assert sent_zero_res.status_code == 200
+    sent_zero_json = sent_zero_res.json()
+    assert sent_zero_json["status"] == "no_data"
+    assert sent_zero_json["message"] == "No customer feedback or sentiment data available for the selected date range."
+    assert sent_zero_json["analysis"] == {"key_insights": [], "key_alerts": []}
+    mock_ai.assert_not_called()
+
+    # 6. Sentiment Analysis with 0 positive mentions filters out stray key_insights
+    mock_ai.return_value = (
+        {
+            "key_insights": [{"title": "Solid N/A", "description": "Fake positive."}],
+            "key_alerts": [{"title": "Checkout Friction", "description": "5 negative mentions."}],
+        },
+        "openai",
+    )
+    sent_neg_only_payload = {
+        "survey_id": 179,
+        "client_id": 18,
+        "dashboard_type": "sentiment_analysis",
+        "start_date": "2026-12-01",
+        "end_date": "2026-12-31",
+        "data": {
+            "positive_category": {"name": "N/A", "mentions": 0, "negative": 0, "positive": 0},
+            "negative_category": {"name": "Checkout Experience", "mentions": 5, "negative": 5, "positive": 0},
+        },
+    }
+    sent_neg_res = client.post("/api/dashboard/sentiment-analysis", json=sent_neg_only_payload, headers=VALID_HEADERS)
+    assert sent_neg_res.status_code == 200
+    sent_neg_json = sent_neg_res.json()
+    assert sent_neg_json["analysis"]["key_insights"] == []
+    assert len(sent_neg_json["analysis"]["key_alerts"]) == 1
+
+    # 7. Trend Analysis partial data: November negative only, positive N/A -> strips fake N/A key_insight
+    # Also verifies omitted "month" routes correctly to November 2026 when December 2026 has 0 negative data
+    mock_ai.return_value = (
+        {
+            "key_insights": [{"month": "November 2026", "title": "Solid Baseline in N/A", "description": "0 positive mentions."}],
+            "key_alerts": [{"title": "Initial Checkout Experience Bottlenecks", "description": "1 negative mention."}],
+        },
+        "openai",
+    )
+    trend_partial_payload = {
+        "survey_id": 179,
+        "client_id": 18,
+        "dashboard_type": "trend_analysis",
+        "month_1": {
+            "month": "November 2026",
+            "data": {
+                "negative_category": {"name": "Checkout Experience", "mentions": 1, "negative": 1, "positive": 0},
+                "positive_category": {"name": "N/A", "mentions": 0, "negative": 0, "positive": 0},
+            },
+        },
+        "month_2": {
+            "month": "December 2026",
+            "data": {
+                "negative_category": {"name": "N/A", "mentions": 0, "negative": 0, "positive": 0},
+                "positive_category": {"name": "N/A", "mentions": 0, "negative": 0, "positive": 0},
+            },
+        },
+    }
+    trend_partial_res = client.post("/api/dashboard/trend-analysis", json=trend_partial_payload, headers=VALID_HEADERS)
+    assert trend_partial_res.status_code == 200
+    trend_partial_json = trend_partial_res.json()
+    assert trend_partial_json["status"] == "ok"
+    assert trend_partial_json["category"] == "Checkout Experience"
+    nov_items = trend_partial_json["analysis"]["months"]["November 2026"]
+    assert len(nov_items) == 1
+    assert nov_items[0]["segment"] == "key_alert"
+    assert nov_items[0]["title"] == "Initial Checkout Experience Bottlenecks"
+    assert trend_partial_json["analysis"]["months"]["December 2026"] == []
+    partial_prompt = mock_ai.call_args[0][0]
+    assert '"key_insights": []' in partial_prompt
+    assert "Solid Baseline in N/A" not in partial_prompt
 
 
 

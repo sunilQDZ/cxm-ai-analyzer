@@ -40,6 +40,49 @@ def build_sentiment_analysis_prompt(
         insight_example = f"Positive sentiment represents {pos_pct}% of total mentions ({positive_count} positive mentions). Customers praise service speed and touchpoint reliability."
         alert_example = f"Negative mentions account for {neg_pct}% of feedback ({negative_count} negative mentions). Addressing queue delays will directly boost overall satisfaction."
 
+    has_pos = positive_count > 0 or bool(highest_positive_category)
+    has_neg = negative_count > 0 or bool(highest_negative_category)
+
+    pos_instr = (
+        f'3. Generate 1-3 "key_insights" focusing on high satisfaction drivers, positive mention counts, and key themes.\n'
+        f'   - Each insight MUST be an object with:\n'
+        f'     - "title": Concise 3-6 word header (e.g., "Strong Satisfaction in Core Experience")\n'
+        f'     - "description": Detailed 2-4 sentence narrative citing exact positive mention counts ({positive_count}) and positive themes.'
+        if has_pos
+        else '3. Since no positive mentions or positive category data is provided, return "key_insights": [] (empty array). Do NOT fabricate insights.'
+    )
+
+    neg_instr = (
+        f'4. Generate 1-3 "key_alerts" focusing on operational bottlenecks, elevated negative mentions ({negative_count}), or friction points.\n'
+        f'   - Each alert MUST be an object with:\n'
+        f'     - "title": Concise 3-6 word header (e.g., "Elevated Friction in Response Delays")\n'
+        f'     - "description": Detailed 2-4 sentence narrative explaining negative counts ({negative_count}), customer pain points, and recommended operational focus.'
+        if has_neg
+        else '4. Since no negative mentions or negative category data is provided, return "key_alerts": [] (empty array). Do NOT fabricate alerts.'
+    )
+
+    example_insights = (
+        [
+            {
+                "title": "Strong Satisfaction in Core Experience",
+                "description": insight_example,
+            }
+        ]
+        if has_pos
+        else []
+    )
+    example_alerts = (
+        [
+            {
+                "title": "Operational Attention Required for Waiting Times",
+                "description": alert_example,
+            }
+        ]
+        if has_neg
+        else []
+    )
+    example_json = json.dumps({"key_insights": example_insights, "key_alerts": example_alerts}, indent=2)
+
     return f"""You are an expert Voice of Customer (VOC) & Customer Experience Analytics AI.
 
 ANALYSIS TYPE: CATEGORY SENTIMENT ANALYSIS
@@ -52,30 +95,11 @@ PRE-COMPUTED SENTIMENT METRICS:
 INSTRUCTIONS:
 1. Ground ALL analysis strictly in the provided sentiment statistics and category details for "{category}".{scope_note}
 2. CITE exact category names (from positive and negative category details), exact mention counts ({positive_count}, {negative_count}), and percentages ({pos_pct}%, {neg_pct}%) in your narrative.
-3. Generate 1-3 "key_insights" focusing on high satisfaction drivers, positive mention counts, and key themes.
-   - Each insight MUST be an object with:
-     - "title": Concise 3-6 word header (e.g., "Strong Satisfaction in Core Experience")
-     - "description": Detailed 2-4 sentence narrative citing exact positive mention counts ({positive_count}) and positive themes.
-4. Generate 1-3 "key_alerts" focusing on operational bottlenecks, elevated negative mentions ({negative_count}), or friction points.
-   - Each alert MUST be an object with:
-     - "title": Concise 3-6 word header (e.g., "Elevated Friction in Response Delays")
-     - "description": Detailed 2-4 sentence narrative explaining negative counts ({negative_count}), customer pain points, and recommended operational focus.
+{pos_instr}
+{neg_instr}
 
 Return ONLY valid JSON matching this exact structure:
-{{
-  "key_insights": [
-    {{
-      "title": "Strong Satisfaction in Core Experience",
-      "description": "{insight_example}"
-    }}
-  ],
-  "key_alerts": [
-    {{
-      "title": "Operational Attention Required for Waiting Times",
-      "description": "{alert_example}"
-    }}
-  ]
-}}
+{example_json}
 
 Return ONLY valid JSON. NO EXTRA TEXT.
 """

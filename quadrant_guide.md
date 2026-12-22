@@ -50,6 +50,7 @@ First, Python checks that the survey exists for that client in MySQL and resolve
 Both modes return a JSON response with:
 - **Overall NPS Summary:** Total responses, counts of Promoters (`9–10`), Passives (`7–8`), Detractors (`0–6`), and overall NPS score.
 - **Quadrant Results (`quadrant_data` & `quadrant_table`):** For every category or rating question, its mention share or average score, correlation strength and significance, and its final quadrant label.
+- **AI Summaries (`ai_summary_theme` & `ai_summary_driver`):** Returns two separate summaries generated for the survey and date range — `ai_summary_theme` (from `voc_alerts` themes) and `ai_summary_driver` (from linked rating/CSAT/CES driver questions). Each contains `overview`, **Key Focus Areas** (`Fix First`/`Watch`/`Priority Focus`/`Low Priority`), and **Key Strengths** (`Protect`/`Nurture`/`Maintain / Strength`), with each item carrying its `title`, `quadrant`, and actionable `description`. When `key_strengths` has no qualifying items, it keeps `[]` and adds `key_strengths_message`. If theme or driver data is unavailable, that summary returns `"No theme quadrant data available for the selected date range."` or `"No driver quadrant data available for the selected date range."` with empty lists.
 
 ---
 
